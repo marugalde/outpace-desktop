@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.github.outpacestream"
-version = "0.1.0"
+version = providers.gradleProperty("releaseVersion").orElse("1.0.0").get()
 
 repositories {
     mavenCentral()
@@ -25,6 +25,13 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.processResources {
+    inputs.property("appVersion", project.version)
+    filesMatching("app.properties") {
+        expand("appVersion" to project.version)
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "io.github.outpacestream.desktop.MainKt"
@@ -37,7 +44,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Outpace"
-            packageVersion = "1.0.0"
+            packageVersion = project.version.toString()
             description = "Outpace Desktop"
             vendor = "Outpace Stream"
         }

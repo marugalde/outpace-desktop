@@ -36,6 +36,18 @@ Requirements:
 ./gradlew package
 ```
 
+## Releases
+
+The `Release` GitHub Actions workflow verifies pull requests and creates releases from `main`
+when commits follow Conventional Commits. Use `feat:` for a minor release, `fix:` or `perf:` for
+a patch release, and `!` or a `BREAKING CHANGE:` footer for a major release. Other commit types
+do not publish a release.
+
+Each release includes native Windows MSI, macOS DMG, and Linux DEB packages, plus a Linux
+portable application bundle (`.tar.gz`) and platform-specific runnable JARs. Linux x64 and ARM64
+are built separately; macOS Intel and Apple Silicon are built separately. Artifacts are versioned
+from the semantic-release tag.
+
 Engine binaries are stored under the application config directory:
 
 - Linux: `$XDG_CONFIG_HOME/outpace/engines/<version>/outpace` or `~/.config/outpace/...`

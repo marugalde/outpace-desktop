@@ -52,6 +52,7 @@ import io.github.outpacestream.desktop.engine.EngineSettings
 import io.github.outpacestream.desktop.playback.PlayerManager
 import io.github.outpacestream.desktop.storage.AppStorage
 import kotlinx.coroutines.delay
+import java.util.Properties
 
 private val Bg = Color(0xFFF4F6F9)
 private val Surface = Color(0xFFFFFFFF)
@@ -63,6 +64,13 @@ private val Accent = Color(0xFF1F6FEB)
 private val Ok = Color(0xFF1A7F37)
 private val Warn = Color(0xFF9A6700)
 private val Error = Color(0xFFCF222E)
+private val appVersion = runCatching {
+    Properties().apply {
+        AppVersionMarker::class.java.getResourceAsStream("/app.properties")?.use { load(it) }
+    }.getProperty("app.version", "1.0.0")
+}.getOrDefault("1.0.0")
+
+private object AppVersionMarker
 
 private val OutpaceColors = lightColors(
     primary = Accent,
@@ -588,7 +596,7 @@ private fun SettingsScreen(state: AppState) {
         }
 
         SectionTitle("ABOUT")
-        Text("Outpace Desktop 0.1.0", fontWeight = FontWeight.Medium)
+        Text("Outpace Desktop $appVersion", fontWeight = FontWeight.Medium)
         Text(
             "Android app and Engine: outpace-stream",
             color = TextMuted,

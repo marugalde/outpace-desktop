@@ -8,6 +8,10 @@ plugins {
 
 group = "io.github.outpacestream"
 version = providers.gradleProperty("releaseVersion").orElse("1.0.0").get()
+val semanticVersionParts = version.toString().substringBefore('-').split('.').map(String::toInt)
+require(semanticVersionParts.size == 3) { "releaseVersion must use MAJOR.MINOR.PATCH" }
+val nativePackageVersion =
+    "${semanticVersionParts[0] + 1}.${semanticVersionParts[1]}.${semanticVersionParts[2]}"
 
 repositories {
     mavenCentral()
@@ -44,7 +48,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Outpace"
-            packageVersion = project.version.toString()
+            packageVersion = nativePackageVersion
             description = "Outpace Desktop"
             vendor = "Outpace Stream"
         }

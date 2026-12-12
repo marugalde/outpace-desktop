@@ -43,6 +43,9 @@ when commits follow Conventional Commits. Use `feat:` for a minor release, `fix:
 a patch release, and `!` or a `BREAKING CHANGE:` footer for a major release. Other commit types
 do not publish a release.
 
+For an initial or explicitly versioned preview, run the workflow manually and provide a plain
+semantic version such as `0.1.0`; manual releases are published as GitHub prereleases.
+
 Each release includes native Windows MSI, macOS DMG, and Linux DEB packages, plus a Linux
 portable application bundle (`.tar.gz`) and platform-specific runnable JARs. Linux x64 and ARM64
 are built separately; macOS Intel and Apple Silicon are built separately. Artifacts are versioned

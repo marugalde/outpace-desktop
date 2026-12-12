@@ -1,0 +1,43 @@
+# Outpace Desktop
+
+Outpace Desktop is a Kotlin and Compose Multiplatform adaptation of the Outpace Android app.
+It manages an official Outpace Engine binary and hands streams to external desktop players.
+
+## Upstream projects
+
+- **Android application (primary UI and behavior reference):**
+  [outpace-stream/outpace-android](https://github.com/outpace-stream/outpace-android)
+- **Outpace Engine (separate Rust project and official binary releases):**
+  [outpace-stream/outpace-engine](https://github.com/outpace-stream/outpace-engine)
+
+This desktop project is an independent adaptation. It does not include or modify either upstream
+repository. Engine binaries are downloaded from the Engine project's official GitHub releases.
+The Engine remains a separate work and is subject to its own license and notices; see its
+[LICENSE](https://github.com/outpace-stream/outpace-engine/blob/main/LICENSE).
+
+## License
+
+Outpace Desktop is licensed under the **GNU Affero General Public License, version 3**
+(AGPL-3.0), matching the primary Android reference project
+([Android license](https://github.com/outpace-stream/outpace-android/blob/main/LICENSE)).
+See [LICENSE](LICENSE) for the full license text. Copyright and license terms for third-party
+dependencies and separately distributed Engine binaries remain with their respective projects.
+
+## Development
+
+Requirements:
+
+- JDK 21
+- Gradle (the checked-in wrapper is recommended)
+
+```bash
+./gradlew run
+./gradlew test
+./gradlew package
+```
+
+Engine binaries are stored under the application config directory:
+
+- Linux: `$XDG_CONFIG_HOME/outpace/engines/<version>/outpace` or `~/.config/outpace/...`
+- macOS: `~/Library/Application Support/Outpace/engines/<version>/outpace`
+- Windows: `%APPDATA%\Outpace\engines\<version>\outpace.exe`

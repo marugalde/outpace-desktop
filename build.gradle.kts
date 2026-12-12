@@ -12,6 +12,14 @@ val semanticVersionParts = version.toString().substringBefore('-').split('.').ma
 require(semanticVersionParts.size == 3) { "releaseVersion must use MAJOR.MINOR.PATCH" }
 val nativePackageVersion =
     "${semanticVersionParts[0] + 1}.${semanticVersionParts[1]}.${semanticVersionParts[2]}"
+val nativeTargetFormats = when {
+    System.getProperty("os.name").lowercase().contains("windows") ->
+        listOf(TargetFormat.Msi)
+    System.getProperty("os.name").lowercase().contains("mac") ->
+        listOf(TargetFormat.Dmg)
+    else ->
+        listOf(TargetFormat.Deb, TargetFormat.AppImage)
+}
 
 repositories {
     mavenCentral()
@@ -41,12 +49,7 @@ compose.desktop {
         mainClass = "io.github.outpacestream.desktop.MainKt"
 
         nativeDistributions {
-            targetFormats(
-                TargetFormat.Dmg,
-                TargetFormat.Msi,
-                TargetFormat.Deb,
-                TargetFormat.AppImage,
-            )
+            targetFormats(*nativeTargetFormats.toTypedArray())
             packageName = "Outpace"
             packageVersion = nativePackageVersion
             description = "Outpace Desktop"

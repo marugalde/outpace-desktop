@@ -11,6 +11,11 @@ import kotlin.test.assertFailsWith
 
 class AppStorageTest {
     @Test
+    fun defaultsToSystemTheme() = withStorage { storage ->
+        assertEquals(ThemePreference.SYSTEM, storage.themePreference())
+    }
+
+    @Test
     fun persistsThemeEngineSettingsAndPreferredPlayer() = withStorage { storage ->
         val settings = EngineSettings(
             lan = true,
@@ -45,6 +50,27 @@ class AppStorageTest {
         assertEquals("id-new", recent.first().id)
         assertEquals(1, recent.count { it.id == "id-3" })
         assertEquals("Updated title", recent.first { it.id == "id-3" }.title)
+    }
+
+    @Test
+    fun recentQueriesAreDeduplicatedAndCanBeCleared() = withStorage { storage ->
+        storage.addRecentQuery("news")
+        storage.addRecentQuery("music")
+        storage.addRecentQuery("NEWS")
+
+        assertEquals(listOf("NEWS", "music"), storage.recentQueries())
+
+        storage.clearRecentQueries()
+        assertEquals(emptyList(), storage.recentQueries())
+    }
+
+    @Test
+    fun selectedEngineVersionCanBeCleared() = withStorage { storage ->
+        storage.selectEngineVersion("1.2.3")
+        assertEquals("1.2.3", storage.selectedEngineVersion())
+
+        storage.clearSelectedEngineVersion()
+        assertEquals(null, storage.selectedEngineVersion())
     }
 
     @Test

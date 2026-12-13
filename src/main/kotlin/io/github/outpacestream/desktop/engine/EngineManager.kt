@@ -1,11 +1,16 @@
 package io.github.outpacestream.desktop.engine
 
+import io.github.outpacestream.desktop.api.EngineApi
 import io.github.outpacestream.desktop.storage.AppStorage
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 class EngineManager(private val storage: AppStorage) {
     private var process: Process? = null
+    private var startedVersion: String? = null
+    private var startedAtMillis: Long = 0
 
     val enginesDir: Path = storage.root.resolve("engines")
     val installedVersions: List<String>
@@ -39,9 +44,21 @@ class EngineManager(private val storage: AppStorage) {
         Files.createDirectories(enginesDir)
     }
 
+    @Synchronized
     fun start(settings: EngineSettings): Boolean {
-        if (process?.isAlive == true) return true
         val executable = binary ?: return false
+        if (isRunning()) {
+            // Always drive the engine with the settings the app currently shows.
+            // An engine left over from a previous app run may be bound to another port.
+            if (localEngineResponds(settings.port)) return true
+            val tracked = process
+            val stillStarting = tracked != null && tracked.isAlive &&
+                System.currentTimeMillis() - startedAtMillis < 30_000
+            if (stillStarting) return true
+            stop()
+        } else if (localEngineResponds(settings.port)) {
+            return true
+        }
         val dataDir = storage.root.resolve("data")
         val cacheDir = storage.root.resolve("cache")
         Files.createDirectories(dataDir)
@@ -53,6 +70,8 @@ class EngineManager(private val storage: AppStorage) {
             .redirectOutput(storage.root.resolve("engine.log").toFile())
         builder.environment().putAll(environment)
         process = builder.start()
+        startedVersion = selectedVersion
+        startedAtMillis = System.currentTimeMillis()
         return true
     }
 
@@ -72,25 +91,86 @@ class EngineManager(private val storage: AppStorage) {
         )
     }
 
+    /**
+     * Stops both the process owned by this manager and any engine process previously started from
+     * [enginesDir]. The latter covers orphaned engines left behind by an older app instance, which
+     * is why a plain start/stop pair used to leave a second engine responding on the API port.
+     */
+    @Synchronized
     fun stop() {
-        process?.let { current ->
-            if (current.isAlive) {
-                current.destroy()
-                runCatching { current.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) }
-            }
-            if (current.isAlive) {
-                current.toHandle().destroyForcibly()
-                runCatching { current.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }
-            }
-        }
+        val tracked = process
         process = null
+        startedVersion = null
+        startedAtMillis = 0
+        val handles = buildList {
+            tracked?.let { runCatching { it.toHandle() }.getOrNull() }?.let(::add)
+            addAll(engineProcessHandles())
+        }.distinct()
+        terminate(handles)
     }
 
-    fun isRunning(): Boolean = process?.isAlive == true
+    @Synchronized
+    fun isRunning(): Boolean {
+        val tracked = process
+        if (tracked != null && tracked.isAlive) return true
+        if (tracked != null) {
+            process = null
+            startedVersion = null
+            startedAtMillis = 0
+        }
+        return engineProcessHandles().isNotEmpty()
+    }
+
+    @Synchronized
+    fun runningVersion(): String? {
+        startedVersion?.let { version ->
+            val tracked = process
+            if (tracked != null && tracked.isAlive) return version
+        }
+        return engineProcessHandles().firstNotNullOfOrNull(::versionOf)
+    }
 
     fun selectVersion(version: String) {
         require(version in installedVersions) { "Engine version $version is not installed" }
         storage.selectEngineVersion(version)
+    }
+
+    /**
+     * Removes an installed engine. A running engine is stopped first so the binary can be deleted
+     * on Windows, where a locked executable cannot be removed.
+     */
+    @Synchronized
+    fun uninstallVersion(version: String): Boolean {
+        require(version in installedVersions) { "Engine version $version is not installed" }
+        val affected = buildList {
+            val tracked = process
+            if (startedVersion == version && tracked != null && tracked.isAlive) {
+                runCatching { tracked.toHandle() }.getOrNull()?.let(::add)
+            }
+            addAll(engineProcessHandles().filter { versionOf(it) == version })
+        }.distinct()
+        if (affected.isNotEmpty()) {
+            terminate(affected)
+            if (startedVersion == version) {
+                process = null
+                startedVersion = null
+                startedAtMillis = 0
+            }
+        }
+        val directory = enginesDir.resolve(version)
+        var attempts = 0
+        while (Files.exists(directory) && attempts < 20) {
+            directory.toFile().deleteRecursively()
+            if (Files.exists(directory)) Thread.sleep(100)
+            attempts++
+        }
+        if (Files.exists(directory)) {
+            throw IOException("Could not remove engine version $version")
+        }
+        if (storage.selectedEngineVersion() == version) {
+            storage.clearSelectedEngineVersion()
+        }
+        return true
     }
 
     fun logLines(limit: Int = 200): List<String> =
@@ -98,6 +178,38 @@ class EngineManager(private val storage: AppStorage) {
             if (!Files.exists(log)) emptyList()
             else Files.readAllLines(log).takeLast(limit)
         }
+
+    private fun localEngineResponds(port: Int): Boolean =
+        runCatching { EngineApi("http://127.0.0.1:$port").health() }.getOrDefault(false)
+
+    private fun engineProcessHandles(): List<ProcessHandle> =
+        ProcessHandle.allProcesses()
+            .filter { handle -> versionOf(handle) != null }
+            .toList()
+
+    private fun versionOf(handle: ProcessHandle): String? {
+        val command = runCatching { handle.info().command().orElse(null) }.getOrNull()
+            ?: return null
+        val executable = runCatching { Path.of(command).toAbsolutePath().normalize() }.getOrNull()
+            ?: return null
+        val root = enginesDir.toAbsolutePath().normalize()
+        if (!executable.startsWith(root)) return null
+        return runCatching { root.relativize(executable).getName(0).toString() }.getOrNull()
+    }
+
+    private fun awaitExit(handles: List<ProcessHandle>, timeoutMillis: Long) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (System.nanoTime() < deadline && handles.any { it.isAlive }) {
+            Thread.sleep(25)
+        }
+    }
+
+    private fun terminate(handles: List<ProcessHandle>) {
+        handles.forEach { handle -> runCatching { handle.destroy() } }
+        awaitExit(handles, 2_000)
+        handles.filter { it.isAlive }.forEach { handle -> runCatching { handle.destroyForcibly() } }
+        awaitExit(handles, 2_000)
+    }
 }
 
 data class EngineSettings(

@@ -53,8 +53,17 @@ portable application bundle (`.tar.gz`) and platform-specific runnable JARs. Lin
 are built separately; macOS Intel and Apple Silicon are built separately. Artifacts are versioned
 from the semantic-release tag.
 
+The Windows MSI installs per user (no UAC prompt), uses a stable upgrade UUID, and closes a
+running Outpace app and engine before installing an update. Optional code-signing secrets and the
+custom MSI task are documented in [docs/BUILD.md](docs/BUILD.md).
+
 Engine binaries are stored under the application config directory:
 
 - Linux: `$XDG_CONFIG_HOME/outpace/engines/<version>/outpace` or `~/.config/outpace/...`
 - macOS: `~/Library/Application Support/Outpace/engines/<version>/outpace`
 - Windows: `%APPDATA%\Outpace\engines\<version>\outpace.exe`
+
+Installed versions can be removed from Settings. Stopping or quitting the app terminates every
+engine process started from this directory, including an engine left behind by an earlier app
+run. On the next launch the app adopts a still-running engine instead of spawning a duplicate.
+

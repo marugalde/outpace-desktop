@@ -128,6 +128,12 @@ class AppStorage(rootOverride: Path? = null) {
         load().put("selectedEngineVersion", version).also(::save)
     }
 
+    fun clearSelectedEngineVersion() {
+        val prefs = load()
+        prefs.remove("selectedEngineVersion")
+        save(prefs)
+    }
+
     fun recentStreams(): List<RecentStream> = try {
         val entries = load().optJSONArray("recentStreams") ?: JSONArray()
         (0 until entries.length()).mapNotNull { index ->
@@ -179,5 +185,9 @@ class AppStorage(rootOverride: Path? = null) {
         val prefs = load()
         prefs.put("recentQueries", JSONArray(list))
         save(prefs)
+    }
+
+    fun clearRecentQueries() {
+        load().put("recentQueries", JSONArray()).also(::save)
     }
 }

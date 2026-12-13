@@ -45,17 +45,16 @@ when commits follow Conventional Commits. Use `feat:` for a minor release, `fix:
 a patch release, and `!` or a `BREAKING CHANGE:` footer for a major release. Other commit types
 do not publish a release.
 
-For an initial or explicitly versioned preview, run the workflow manually and provide a plain
-semantic version such as `0.1.0`; manual releases are published as GitHub prereleases.
+The workflow can also be started manually; it still calculates the version from Conventional
+Commits and publishes only when semantic-release finds a release-worthy change.
 
 Each release includes native Windows MSI, macOS DMG, and Linux DEB packages, plus a Linux
 portable application bundle (`.tar.gz`) and platform-specific runnable JARs. Linux x64 and ARM64
 are built separately; macOS Intel and Apple Silicon are built separately. Artifacts are versioned
 from the semantic-release tag.
 
-The Windows MSI installs per user (no UAC prompt), uses a stable upgrade UUID, and closes a
-running Outpace app and engine before installing an update. Optional code-signing secrets and the
-custom MSI task are documented in [docs/BUILD.md](docs/BUILD.md).
+The Windows MSI installs per user (no UAC prompt) and uses a stable upgrade UUID to upgrade
+existing installations. Optional code-signing secrets are documented in [docs/BUILD.md](docs/BUILD.md).
 
 Engine binaries are stored under the application config directory:
 

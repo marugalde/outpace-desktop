@@ -564,16 +564,9 @@ fun main() = application {
     val engineManager = remember { EngineManager(storage) }
     val startupManager = remember { StartupManager() }
     val state = remember { AppState(storage, engineManager, startupManager) }
-    remember {
-        Runtime.getRuntime().addShutdownHook(
-            Thread { runCatching { engineManager.stop() } },
-        )
-    }
     val quit = {
-        runCatching { engineManager.stop() }
+        // The engine intentionally outlives the desktop UI; stopping it is an explicit action.
         exitApplication()
-        // The engine is a child process and worker threads are daemon threads, but an explicit
-        // exit guarantees that closing the window never leaves a headless app process behind.
         exitProcess(0)
     }
 

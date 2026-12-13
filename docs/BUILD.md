@@ -29,8 +29,9 @@ The release workflow builds the MSI with a fixed upgrade UUID and per-user insta
 
 `packageMsiWithUpdateSupport` runs `jpackage` directly so it can use
 `packaging/windows/main.wxs`. That WiX source adds a type 34 custom action that runs
-`taskkill.exe /F /T /IM Outpace.exe` before `RemoveExistingProducts` and before the UI's
-`InstallValidate`. Windows matches image names case-insensitively, so this terminates both the
+`taskkill.exe /F /T /IM Outpace.exe` before `RemoveExistingProducts`. The removal is scheduled
+after `InstallInitialize` so MSI has initialized its directory manager before the custom action
+resolves `TARGETDIR`. Windows matches image names case-insensitively, so this terminates both the
 desktop app and the `outpace.exe` engine when an update starts. The engine lives in the user's
 application data directory, so it is not part of the MSI itself. The WiX Util extension's
 `CloseApplication` action cannot be used here because WiX 3 does not provide it for x64 packages.

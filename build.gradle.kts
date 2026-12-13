@@ -93,13 +93,9 @@ if (isWindows) {
         val appImage = layout.buildDirectory.dir("compose/binaries/main/app/Outpace")
         val destination = layout.buildDirectory.dir("compose/binaries/main/msi")
         val resources = layout.projectDirectory.dir("packaging/windows")
-        val wixDir = if (wixPathFromEnvironment.isNullOrBlank()) {
-            dependsOn("unzipWix")
-            layout.buildDirectory.dir("wix311")
-        } else {
-            layout.dir(providers.provider { File(wixPathFromEnvironment) })
-        }
         dependsOn("createDistributable")
+        // Ensure the Compose plugin's WiX download/extract task runs first so candle/light are available.
+        dependsOn("unzipWix")
         inputs.dir(resources)
         inputs.dir(appImage)
         outputs.dir(destination)
@@ -107,10 +103,18 @@ if (isWindows) {
             val output = destination.get().asFile
             output.deleteRecursively()
             output.mkdirs()
+            val wixDir = if (wixPathFromEnvironment.isNullOrBlank()) {
+                layout.buildDirectory.dir("wix311")
+            } else {
+                layout.dir(providers.provider { File(wixPathFromEnvironment) })
+            }
             environment("PATH", "${wixDir.get().asFile.absolutePath}${File.pathSeparator}${System.getenv("PATH").orEmpty()}")
             val jpackage = File(System.getProperty("java.home"), "bin/jpackage.exe")
             check(jpackage.isFile) {
                 "jpackage.exe was not found in ${System.getProperty("java.home")}. Build with JDK 21."
+            }
+            check(appImage.get().asFile.isDirectory) {
+                "App image not found at ${appImage.get().asFile.absolutePath}. Run createDistributable first."
             }
             commandLine(
                 jpackage.absolutePath,
@@ -128,6 +132,7 @@ if (isWindows) {
                 "--win-menu",
                 "--win-menu-group", "Outpace",
                 "--win-upgrade-uuid", windowsUpgradeUuid,
+                "--verbose",
             )
         }
     }

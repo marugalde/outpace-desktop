@@ -283,26 +283,12 @@ private fun loadVersions(state: AppState) {
 private fun playStream(state: AppState, stream: StreamInfo, hls: Boolean = false) {
     Thread {
         try {
-            val localEndpoint = isLocalEngine(state.engineUrl, state.engineSettings.port)
-            if (localEndpoint && !state.engineManager.isRunning()) {
-                if (!state.engineManager.start(state.engineSettings)) {
-                    throw IllegalStateException("Install an engine version in Settings first.")
-                }
-                state.runningSettings = state.engineSettings
-                state.runningVersion = state.engineManager.selectedVersion
-                state.engineStatus = EngineStatus.STARTING
-            }
+            val unavailable = ensureEngineReady(state)
+            if (unavailable != null) throw IllegalStateException(unavailable)
             val api = EngineApi(state.engineUrl)
-            val deadline = System.currentTimeMillis() + 15_000
-            var ready = false
-            while (!ready && System.currentTimeMillis() < deadline) {
-                ready = runCatching { api.health() }.getOrDefault(false)
-                if (!ready) Thread.sleep(500)
-            }
-            if (!ready) throw IllegalStateException("Engine did not become ready.")
             val players = PlayerManager.installedPlayers()
             val player = players.firstOrNull { it.command == state.preferredPlayer } ?: players.firstOrNull()
-                ?: throw IllegalStateException("Install VLC or mpv to play streams.")
+                ?: throw IllegalStateException(playerUnavailableMessage())
             val url = if (hls) api.hlsUrl(stream.network, stream.id) else api.liveUrl(stream.network, stream.id)
             PlayerManager.open(player, url)
             state.rememberStream(stream)
@@ -312,6 +298,13 @@ private fun playStream(state: AppState, stream: StreamInfo, hls: Boolean = false
         }
     }.apply { isDaemon = true }.start()
 }
+
+private fun playerUnavailableMessage(): String =
+    if (System.getProperty("os.name").contains("windows", ignoreCase = true)) {
+        "No VLC or mpv player found. Add the folder containing vlc.exe or mpv.exe to PATH, then restart Outpace."
+    } else {
+        "No VLC or mpv player found. Install one and ensure its executable is on PATH."
+    }
 
 private fun isLocalEngine(url: String, port: Int): Boolean =
     runCatching {
@@ -414,14 +407,26 @@ private fun castError(state: AppState, exception: Exception): String {
     }
 }
 
-private fun engineReadyForCast(state: AppState): String? {
-    if (isLocalEngine(state.engineUrl, state.engineSettings.port) && !state.engineManager.isRunning()) {
-        if (!state.engineManager.start(state.engineSettings)) {
-            return "Install the local engine first."
+private fun ensureEngineReady(state: AppState, startLocalEngine: Boolean = true): String? {
+    val local = isLocalEngine(state.engineUrl, state.engineSettings.port)
+    if (local && !state.engineManager.isRunning()) {
+        if (!startLocalEngine) {
+            val alreadyReady = runCatching { EngineApi(state.engineUrl).health() }.getOrDefault(false)
+            if (!alreadyReady) {
+                return if (state.engineManager.binary == null) {
+                    "No local engine is installed. Install one from Settings > Engine versions."
+                } else {
+                    "The local engine is stopped. Go to Home and select Start engine, then try again."
+                }
+            }
+        } else {
+            if (!state.engineManager.start(state.engineSettings)) {
+                return "No local engine is installed. Install one from Settings > Engine versions."
+            }
+            state.runningSettings = state.engineSettings
+            state.runningVersion = state.engineManager.selectedVersion
+            state.engineStatus = EngineStatus.STARTING
         }
-        state.runningSettings = state.engineSettings
-        state.runningVersion = state.engineManager.selectedVersion
-        state.engineStatus = EngineStatus.STARTING
     }
     val api = EngineApi(state.engineUrl)
     val deadline = System.currentTimeMillis() + 15_000
@@ -434,8 +439,43 @@ private fun engineReadyForCast(state: AppState): String? {
         if (ready) return null
         Thread.sleep(500)
     }
-    return "Engine is unavailable. Start it and try again."
+    return if (local) {
+        "The local engine did not become ready. Check Settings > Logs for details, then try starting it again."
+    } else {
+        "Could not reach the remote engine at ${state.engineUrl}. Check its address, network connection, and running status."
+    }
 }
+
+private fun searchErrorMessage(state: AppState, exception: Exception): String {
+    val apiException = exception as? ApiException
+    val details = exception.message.orEmpty()
+    if (apiException != null && (
+            apiException.statusCode == 502 ||
+                details.contains("search_upstream", ignoreCase = true) ||
+                details.contains("getsockopt", ignoreCase = true) ||
+                details.contains("connection refused", ignoreCase = true)
+        )
+    ) {
+        return "The engine could not reach its stream-search provider. Check the engine's internet access or try again later."
+    }
+    if (exception is java.net.ConnectException || details.contains("connection refused", ignoreCase = true)) {
+        return "Could not connect to the engine at ${state.engineUrl}. Check that it is running and the address is correct."
+    }
+    return when (apiException?.statusCode) {
+        400 -> "The engine rejected this search query. Try a shorter search term."
+        429 -> "The engine is limiting search requests. Wait a moment, then try again."
+        503 -> "The engine's search service is unavailable. Try again later."
+        504 -> "The engine's search provider timed out. Try again later."
+        else -> "Search failed. Check the engine status and try again. Details: ${details.ifBlank { "unknown error" }}"
+    }
+}
+
+private fun searchDisabledMessage(state: AppState): String =
+    if (isLocalEngine(state.engineUrl, state.engineSettings.port)) {
+        "Stream search is disabled. In Settings > Local engine, enable “Enable stream search”, then start or restart the engine."
+    } else {
+        "Stream search is disabled or unsupported by this remote engine. Enable search on that engine or choose another engine."
+    }
 
 @Composable
 private fun AppMenuOption(label: String, onClick: () -> Unit) {
@@ -1005,13 +1045,19 @@ private fun SearchScreen(state: AppState) {
                     state.searchError = null
                     Thread {
                         try {
+                            val unavailable = ensureEngineReady(state, startLocalEngine = false)
+                            if (unavailable != null) {
+                                state.searchError = unavailable
+                                state.searchItems = emptyList()
+                                return@Thread
+                            }
                             val items = EngineApi(state.engineUrl).search(query)
                             state.searchItems = items ?: emptyList()
                             state.searchOff = items == null
                             state.storage.addRecentQuery(query)
                             state.recentQueries = state.storage.recentQueries()
                         } catch (exception: Exception) {
-                            state.searchError = exception.message
+                            state.searchError = searchErrorMessage(state, exception)
                             state.searchItems = emptyList()
                         } finally {
                             state.searchLoading = false
@@ -1019,8 +1065,9 @@ private fun SearchScreen(state: AppState) {
                     }.apply { isDaemon = true }.start()
                 },
                 modifier = Modifier.height(56.dp),
+                enabled = !state.searchLoading,
             ) {
-                Text("Search")
+                Text(if (state.searchLoading) "Searching…" else "Search")
             }
         }
 
@@ -1029,7 +1076,7 @@ private fun SearchScreen(state: AppState) {
         }
         state.searchError?.let { Text(it, color = Error, modifier = Modifier.padding(top = 8.dp)) }
         if (state.searchOff) {
-            EmptyCard("Stream search is off on this engine.")
+            EmptyCard(searchDisabledMessage(state))
         }
         if (state.recentQueries.isNotEmpty()) {
             Row(
@@ -1408,7 +1455,7 @@ private fun SettingsScreen(state: AppState) {
         SectionTitle("EXTERNAL PLAYERS")
         val players = PlayerManager.installedPlayers()
         if (players.isEmpty()) {
-            Text("No VLC or mpv executable detected.", color = TextMuted)
+            Text(playerUnavailableMessage(), color = TextMuted)
         } else {
             players.forEach { player ->
                 Row(
@@ -1463,7 +1510,7 @@ private fun SettingsScreen(state: AppState) {
                 state.castStatus = "Searching for DLNA renderers…"
                 Thread {
                     try {
-                        val unavailable = engineReadyForCast(state)
+                        val unavailable = ensureEngineReady(state)
                         if (unavailable != null) {
                             state.castStatus = unavailable
                             return@Thread

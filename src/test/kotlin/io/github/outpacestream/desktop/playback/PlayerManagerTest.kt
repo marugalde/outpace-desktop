@@ -36,4 +36,48 @@ class PlayerManagerTest {
             directory.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun findsVlcInStandardWindowsInstallDirectory() {
+        val directory = Files.createTempDirectory("outpace-player-test")
+        try {
+            val executable = Files.createDirectories(directory.resolve("VideoLAN/VLC"))
+                .resolve("vlc.exe")
+            Files.write(executable, byteArrayOf())
+            executable.toFile().setExecutable(true)
+
+            assertEquals(
+                executable.toFile().absolutePath,
+                PlayerManager.findWindowsPlayer(
+                    "vlc.exe",
+                    pathValue = "",
+                    environment = mapOf("ProgramFiles" to directory.toString()),
+                )?.absolutePath,
+            )
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun findsVlcInThe32BitWindowsInstallDirectory() {
+        val directory = Files.createTempDirectory("outpace-player-test")
+        try {
+            val executable = Files.createDirectories(directory.resolve("VideoLAN/VLC"))
+                .resolve("vlc.exe")
+            Files.write(executable, byteArrayOf())
+            executable.toFile().setExecutable(true)
+
+            assertEquals(
+                executable.toFile().absolutePath,
+                PlayerManager.findWindowsPlayer(
+                    "vlc.exe",
+                    pathValue = "",
+                    environment = mapOf("ProgramFiles(x86)" to directory.toString()),
+                )?.absolutePath,
+            )
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
 }

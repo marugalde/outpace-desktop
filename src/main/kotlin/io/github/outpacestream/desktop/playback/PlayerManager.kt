@@ -9,7 +9,7 @@ object PlayerManager {
         val osName = System.getProperty("os.name").lowercase()
         if (osName.contains("windows")) {
             return listOf("vlc.exe" to "VLC", "mpv.exe" to "Mpv").mapNotNull { (executable, name) ->
-                findOnPath(executable)?.let { Player(name, it.absolutePath) }
+                findWindowsPlayer(executable)?.let { Player(name, it.absolutePath) }
             }
         }
 
@@ -37,4 +37,26 @@ object PlayerManager {
             ?.filter { it.isNotEmpty() }
             ?.map { File(it, name) }
             ?.firstOrNull { it.isFile && it.canExecute() }
+
+    internal fun findWindowsPlayer(
+        name: String,
+        pathValue: String? = System.getenv("PATH"),
+        environment: Map<String, String> = System.getenv(),
+    ): File? {
+        findOnPath(name, pathValue)?.let { return it }
+        if (!name.equals("vlc.exe", ignoreCase = true)) return null
+        return windowsVlcDirectories(environment)
+            .asSequence()
+            .map { File(it, name) }
+            .firstOrNull { it.isFile && it.canExecute() }
+    }
+
+    private fun windowsVlcDirectories(environment: Map<String, String>): List<File> =
+        listOf("ProgramFiles", "ProgramFiles(x86)").mapNotNull { key ->
+            environment[key]?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
+                ?.let { File(it, "VideoLAN${File.separator}VLC") }
+        } + listOfNotNull(
+            environment["LOCALAPPDATA"]?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
+                ?.let { File(it, "Programs${File.separator}VideoLAN${File.separator}VLC") },
+        )
 }

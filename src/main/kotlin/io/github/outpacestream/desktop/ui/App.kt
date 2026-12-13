@@ -1,8 +1,10 @@
 package io.github.outpacestream.desktop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -11,19 +13,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.NavigationRail
 import androidx.compose.material.NavigationRailItem
 import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.RadioButton
+import androidx.compose.material.Switch
 import androidx.compose.material.Text
+import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +44,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -39,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.application
 import io.github.outpacestream.desktop.api.EngineApi
 import io.github.outpacestream.desktop.api.CastApi
@@ -46,24 +61,29 @@ import io.github.outpacestream.desktop.api.CastTarget
 import io.github.outpacestream.desktop.core.EngineStatus
 import io.github.outpacestream.desktop.core.SearchItem
 import io.github.outpacestream.desktop.core.StreamInfo
+import io.github.outpacestream.desktop.core.RecentStream
+import io.github.outpacestream.desktop.core.RemoteEngine
+import io.github.outpacestream.desktop.core.ThemePreference
 import io.github.outpacestream.desktop.engine.EngineManager
 import io.github.outpacestream.desktop.engine.EngineReleaseManager
 import io.github.outpacestream.desktop.engine.EngineSettings
 import io.github.outpacestream.desktop.playback.PlayerManager
+import io.github.outpacestream.desktop.startup.StartupManager
 import io.github.outpacestream.desktop.storage.AppStorage
 import kotlinx.coroutines.delay
 import java.util.Properties
+import java.net.URI
+import androidx.compose.foundation.isSystemInDarkTheme
 
-private val Bg = Color(0xFFF4F6F9)
-private val Surface = Color(0xFFFFFFFF)
-private val SurfaceAlt = Color(0xFFE9EDF2)
-private val Stroke = Color(0xFFDCE1E8)
-private val Text = Color(0xFF14171C)
-private val TextMuted = Color(0xFF5B6472)
 private val Accent = Color(0xFF1F6FEB)
 private val Ok = Color(0xFF1A7F37)
 private val Warn = Color(0xFF9A6700)
 private val Error = Color(0xFFCF222E)
+private val Bg: Color @Composable get() = MaterialTheme.colors.background
+private val Surface: Color @Composable get() = MaterialTheme.colors.surface
+private val Stroke: Color @Composable get() = MaterialTheme.colors.onSurface.copy(alpha = 0.12f)
+private val Text: Color @Composable get() = MaterialTheme.colors.onSurface
+private val TextMuted: Color @Composable get() = MaterialTheme.colors.onSurface.copy(alpha = 0.66f)
 private val appVersion = runCatching {
     Properties().apply {
         AppVersionMarker::class.java.getResourceAsStream("/app.properties")?.use { load(it) }
@@ -72,15 +92,26 @@ private val appVersion = runCatching {
 
 private object AppVersionMarker
 
-private val OutpaceColors = lightColors(
+private val LightColors = lightColors(
     primary = Accent,
     primaryVariant = Accent,
     secondary = Accent,
-    background = Bg,
-    surface = Surface,
+    background = Color(0xFFF6F8FA),
+    surface = Color.White,
     onPrimary = Color.White,
-    onBackground = Text,
-    onSurface = Text,
+    onBackground = Color(0xFF1F2328),
+    onSurface = Color(0xFF1F2328),
+)
+
+private val DarkColors = darkColors(
+    primary = Color(0xFF83B4FF),
+    primaryVariant = Color(0xFF5B9CF5),
+    secondary = Color(0xFF83B4FF),
+    background = Color(0xFF11151B),
+    surface = Color(0xFF1B222B),
+    onPrimary = Color(0xFF062347),
+    onBackground = Color(0xFFE6EDF5),
+    onSurface = Color(0xFFE6EDF5),
 )
 
 enum class Destination(val label: String) {
@@ -89,13 +120,21 @@ enum class Destination(val label: String) {
     Settings("Settings"),
 }
 
+private fun Destination.icon() = when (this) {
+    Destination.Home -> Icons.Default.Home
+    Destination.Search -> Icons.Default.Search
+    Destination.Settings -> Icons.Default.Settings
+}
+
 private class AppState(
     val storage: AppStorage,
     val engineManager: EngineManager,
+    val startupManager: StartupManager,
 ) {
     var destination by mutableStateOf(Destination.Home)
     var engineStatus by mutableStateOf(EngineStatus.NOT_CONFIGURED)
     var engineVersion by mutableStateOf<String?>(null)
+    var selectedEngineVersion by mutableStateOf(engineManager.selectedVersion)
     var engineError by mutableStateOf<String?>(null)
     var streams by mutableStateOf<List<StreamInfo>>(emptyList())
     var searchItems by mutableStateOf<List<SearchItem>>(emptyList())
@@ -104,37 +143,269 @@ private class AppState(
     var query by mutableStateOf("")
     var recentQueries by mutableStateOf(storage.recentQueries())
     var engineUrl by mutableStateOf(storage.engineBaseUrl())
+    var remoteEngines by mutableStateOf(storage.remoteEngines())
     var logLines by mutableStateOf(engineManager.logLines())
     var releaseStatus by mutableStateOf("")
     val castTargets = mutableStateListOf<CastTarget>()
     var castStatus by mutableStateOf("")
-    val engineSettings = EngineSettings()
+    var engineSettings by mutableStateOf(storage.engineSettings())
+    var runningSettings by mutableStateOf<EngineSettings?>(null)
+    var runningVersion by mutableStateOf<String?>(null)
+    var themePreference by mutableStateOf(storage.themePreference())
+    var recentStreams by mutableStateOf(storage.recentStreams())
+    var preferredPlayer by mutableStateOf(storage.preferredPlayer())
+    var showLicenses by mutableStateOf(false)
+    var launchAtStartup by mutableStateOf(startupManager.isEnabled())
+    var startupError by mutableStateOf<String?>(null)
+    var installBusy by mutableStateOf(false)
+    var searchError by mutableStateOf<String?>(null)
+    val availableVersions = mutableStateListOf<EngineReleaseManager.Release>()
+    var versionsLoaded by mutableStateOf(false)
+
+    fun updateEngineSettings(settings: EngineSettings) {
+        engineSettings = settings
+        storage.setEngineSettings(settings)
+    }
+
+    fun selectEngineVersion(version: String) {
+        engineManager.selectVersion(version)
+        selectedEngineVersion = version
+    }
+
+    fun rememberStream(stream: StreamInfo) {
+        storage.addRecentStream(
+            RecentStream(stream.network, stream.id, stream.title, System.currentTimeMillis()),
+        )
+        recentStreams = storage.recentStreams()
+    }
+}
+
+private fun installLatest(state: AppState) {
+    if (state.installBusy) return
+    state.installBusy = true
+    Thread {
+        try {
+            val version = EngineReleaseManager(state.storage).installLatest { message ->
+                state.releaseStatus = message
+            }
+            state.selectEngineVersion(version)
+            state.releaseStatus = "Installed $version"
+        } catch (exception: Exception) {
+            state.releaseStatus = "Install failed: ${exception.message}"
+        } finally {
+            state.installBusy = false
+        }
+    }.start()
+}
+
+private fun loadVersions(state: AppState) {
+    if (state.versionsLoaded) return
+    Thread {
+        try {
+            state.availableVersions.clear()
+            state.availableVersions.addAll(EngineReleaseManager(state.storage).releases())
+            state.versionsLoaded = true
+        } catch (exception: Exception) {
+            state.releaseStatus = "Could not load versions: ${exception.message}"
+        }
+    }.start()
+}
+
+private fun playStream(state: AppState, stream: StreamInfo, hls: Boolean = false) {
+    Thread {
+        try {
+            val localEndpoint = isLocalEngine(state.engineUrl, state.engineSettings.port)
+            if (localEndpoint && !state.engineManager.isRunning()) {
+                if (!state.engineManager.start(state.engineSettings)) {
+                    throw IllegalStateException("Install an engine version in Settings first.")
+                }
+                state.runningSettings = state.engineSettings
+                state.runningVersion = state.engineManager.selectedVersion
+                state.engineStatus = EngineStatus.STARTING
+            }
+            val api = EngineApi(state.engineUrl)
+            val deadline = System.currentTimeMillis() + 15_000
+            var ready = false
+            while (!ready && System.currentTimeMillis() < deadline) {
+                ready = runCatching { api.health() }.getOrDefault(false)
+                if (!ready) Thread.sleep(500)
+            }
+            if (!ready) throw IllegalStateException("Engine did not become ready.")
+            val players = PlayerManager.installedPlayers()
+            val player = players.firstOrNull { it.command == state.preferredPlayer } ?: players.firstOrNull()
+                ?: throw IllegalStateException("Install VLC or mpv to play streams.")
+            val url = if (hls) api.hlsUrl(stream.network, stream.id) else api.liveUrl(stream.network, stream.id)
+            PlayerManager.open(player, url)
+            state.rememberStream(stream)
+            state.engineError = null
+        } catch (exception: Exception) {
+            state.engineError = exception.message ?: exception.javaClass.simpleName
+        }
+    }.start()
+}
+
+private fun isLocalEngine(url: String, port: Int): Boolean =
+    runCatching {
+        val uri = URI(url)
+        uri.host in setOf("127.0.0.1", "localhost", "::1", "[::1]") && uri.port == port
+    }.getOrDefault(false)
+
+private fun openExternalUrl(state: AppState, url: String) {
+    try {
+        java.awt.Desktop.getDesktop().browse(URI(url))
+    } catch (exception: Exception) {
+        state.engineError = "Could not open link: ${exception.message}"
+    }
+}
+
+@Composable
+private fun BrandMark(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(Accent, androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
+            .width(38.dp)
+            .height(38.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("O", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 23.sp)
+    }
+}
+
+@Composable
+private fun NavigationButton(destination: Destination, state: AppState) {
+    val selected = state.destination == destination
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) Accent.copy(alpha = 0.12f) else Color.Transparent,
+                androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+            )
+            .clickable { state.destination = destination }
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(destination.icon(), null, tint = if (selected) Accent else TextMuted)
+        Text(
+            destination.label,
+            modifier = Modifier.padding(start = 12.dp),
+            color = if (selected) Accent else Text,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun NavigationAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = TextMuted)
+        Text(label, modifier = Modifier.padding(start = 12.dp), color = Text)
+    }
 }
 
 fun main() = application {
     val storage = remember { AppStorage() }
     val engineManager = remember { EngineManager(storage) }
-    val state = remember { AppState(storage, engineManager) }
+    val startupManager = remember { StartupManager() }
+    val state = remember { AppState(storage, engineManager, startupManager) }
 
     Window(
         onCloseRequest = ::exitApplication,
         title = "Outpace",
     ) {
-        MaterialTheme(colors = OutpaceColors) {
+        MenuBar {
+            Menu("File", mnemonic = 'F') {
+                Item("Settings", onClick = { state.destination = Destination.Settings }, shortcut = KeyShortcut(Key.Comma, meta = true))
+                Separator()
+                Item("Quit", onClick = ::exitApplication, shortcut = KeyShortcut(Key.Q, meta = true))
+            }
+            Menu("Engine", mnemonic = 'E') {
+                Item(
+                    if (!isLocalEngine(state.engineUrl, state.engineSettings.port)) {
+                        "Remote engine settings"
+                    } else if (state.engineManager.isRunning()) "Stop engine" else "Start engine",
+                    onClick = {
+                        if (!isLocalEngine(state.engineUrl, state.engineSettings.port)) {
+                            state.destination = Destination.Settings
+                        } else if (state.engineManager.isRunning()) {
+                            state.engineManager.stop()
+                            state.engineStatus = EngineStatus.STOPPED
+                            state.runningSettings = null
+                            state.runningVersion = null
+                        } else if (state.engineManager.start(state.engineSettings)) {
+                            state.engineStatus = EngineStatus.STARTING
+                            state.runningSettings = state.engineSettings
+                            state.runningVersion = state.engineManager.selectedVersion
+                        } else {
+                            state.destination = Destination.Settings
+                        }
+                    },
+                )
+                Item("Install latest engine", onClick = { installLatest(state) })
+                Item("Manage engine versions", onClick = {
+                    state.destination = Destination.Settings
+                    loadVersions(state)
+                })
+                Item("View engine logs", onClick = { state.destination = Destination.Settings })
+            }
+            Menu("View", mnemonic = 'V') {
+                Destination.entries.forEach { destination ->
+                    Item(destination.label, onClick = { state.destination = destination })
+                }
+                Separator()
+                Item("System theme", onClick = {
+                    state.themePreference = ThemePreference.SYSTEM
+                    state.storage.setThemePreference(ThemePreference.SYSTEM)
+                })
+                Item("Light theme", onClick = {
+                    state.themePreference = ThemePreference.LIGHT
+                    state.storage.setThemePreference(ThemePreference.LIGHT)
+                })
+                Item("Dark theme", onClick = {
+                    state.themePreference = ThemePreference.DARK
+                    state.storage.setThemePreference(ThemePreference.DARK)
+                })
+            }
+            Menu("Help", mnemonic = 'H') {
+                Item("About Outpace", onClick = { state.destination = Destination.Settings })
+                Item("Open-source licenses", onClick = { state.showLicenses = true })
+                Item("Download latest release", onClick = {
+                    openExternalUrl(state, "https://github.com/marugalde/outpace-desktop/releases/latest")
+                })
+                Item("Project on GitHub", onClick = {
+                    openExternalUrl(state, "https://github.com/marugalde/outpace-desktop")
+                })
+            }
+        }
+        val systemDark = isSystemInDarkTheme()
+        val darkTheme = when (state.themePreference) {
+            ThemePreference.SYSTEM -> systemDark
+            ThemePreference.LIGHT -> false
+            ThemePreference.DARK -> true
+        }
+        MaterialTheme(colors = if (darkTheme) DarkColors else LightColors) {
             LaunchedEffect(state.engineManager) {
                 while (true) {
                     state.logLines = state.engineManager.logLines()
                     val api = EngineApi(state.engineUrl)
                     val processRunning = state.engineManager.isRunning()
                     state.engineStatus = when {
-                        state.engineManager.binary == null -> EngineStatus.NOT_CONFIGURED
-                        processRunning -> try {
-                            if (api.health()) EngineStatus.RUNNING else EngineStatus.STARTING
+                        isLocalEngine(state.engineUrl, state.engineSettings.port) &&
+                            state.engineManager.binary == null ->
+                            EngineStatus.NOT_CONFIGURED
+                        else -> try {
+                            if (api.health()) EngineStatus.RUNNING
+                            else if (processRunning) EngineStatus.STARTING
+                            else EngineStatus.STOPPED
                         } catch (_: Exception) {
-                            EngineStatus.STARTING
+                            if (processRunning) EngineStatus.STARTING else EngineStatus.STOPPED
                         }
-                        state.engineStatus == EngineStatus.CRASHED -> EngineStatus.CRASHED
-                        else -> EngineStatus.STOPPED
                     }
                     if (state.engineStatus == EngineStatus.RUNNING) {
                         try {
@@ -151,40 +422,89 @@ fun main() = application {
                 }
             }
 
-            Row(Modifier.fillMaxSize().background(Bg)) {
-                NavigationRail(
-                    modifier = Modifier.fillMaxHeight().width(112.dp),
-                    backgroundColor = Surface,
-                    elevation = 0.dp,
-                ) {
-                    Text(
-                        "OUTPACE",
-                        modifier = Modifier.padding(top = 20.dp, bottom = 16.dp),
-                        color = Accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                    )
-                    Destination.entries.forEach { item ->
-                        NavigationRailItem(
-                            selected = state.destination == item,
-                            onClick = { state.destination = item },
-                            label = { Text(item.label) },
-                            icon = { Text(item.label.first().toString(), fontWeight = FontWeight.Bold) },
-                            alwaysShowLabel = true,
-                        )
+            BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
+                val expanded = maxWidth >= 1000.dp
+                Row(Modifier.fillMaxSize()) {
+                    if (expanded) {
+                        Column(
+                            modifier = Modifier.fillMaxHeight().width(220.dp).background(Surface).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BrandMark()
+                                Text("Outpace", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            }
+                            Divider(color = Stroke, modifier = Modifier.padding(bottom = 10.dp))
+                            Destination.entries.forEach { destination ->
+                                NavigationButton(destination, state)
+                            }
+                            Text("ENGINE", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 14.dp))
+                            NavigationAction("Manage versions", Icons.Default.Tune) {
+                                state.destination = Destination.Settings
+                                loadVersions(state)
+                            }
+                            NavigationAction("View logs", Icons.Default.Terminal) { state.destination = Destination.Settings }
+                        }
+                    } else {
+                        NavigationRail(
+                            modifier = Modifier.fillMaxHeight().width(96.dp),
+                            backgroundColor = Surface,
+                            elevation = 0.dp,
+                        ) {
+                            BrandMark(Modifier.padding(top = 16.dp, bottom = 18.dp))
+                            Destination.entries.forEach { destination ->
+                                NavigationRailItem(
+                                    selected = state.destination == destination,
+                                    onClick = { state.destination = destination },
+                                    label = { Text(destination.label) },
+                                    icon = { Icon(destination.icon(), destination.label) },
+                                    alwaysShowLabel = true,
+                                )
+                            }
+                        }
+                    }
+                    Divider(modifier = Modifier.fillMaxHeight().width(1.dp), color = Stroke)
+                    Box(Modifier.fillMaxSize()) {
+                        when (state.destination) {
+                            Destination.Home -> HomeScreen(state)
+                            Destination.Search -> SearchScreen(state)
+                            Destination.Settings -> SettingsScreen(state)
+                        }
                     }
                 }
-                Divider(
-                    modifier = Modifier.fillMaxHeight().width(1.dp),
-                    color = Stroke,
-                )
-                Box(Modifier.fillMaxSize()) {
-                    when (state.destination) {
-                        Destination.Home -> HomeScreen(state)
-                        Destination.Search -> SearchScreen(state)
-                        Destination.Settings -> SettingsScreen(state)
-                    }
+                if (state.showLicenses) {
+                    androidx.compose.material.AlertDialog(
+                        onDismissRequest = { state.showLicenses = false },
+                        title = { Text("Open-source licenses") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Outpace Desktop is distributed under the GNU Affero General Public License v3.0.")
+                                Text(
+                                    "Outpace Android: github.com/outpace-stream/outpace-android",
+                                    modifier = Modifier.clickable {
+                                        openExternalUrl(state, "https://github.com/outpace-stream/outpace-android")
+                                    },
+                                    color = Accent,
+                                )
+                                Text(
+                                    "Outpace Engine: github.com/outpace-stream/outpace-engine",
+                                    modifier = Modifier.clickable {
+                                        openExternalUrl(state, "https://github.com/outpace-stream/outpace-engine")
+                                    },
+                                    color = Accent,
+                                )
+                                Text("Third-party dependency licenses are available from their respective projects.")
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material.TextButton(onClick = { state.showLicenses = false }) {
+                                Text("Close")
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -205,6 +525,7 @@ private fun PageTitle(title: String) {
 @Composable
 private fun HomeScreen(state: AppState) {
     var pasteText by remember { mutableStateOf("") }
+    val localEngine = isLocalEngine(state.engineUrl, state.engineSettings.port)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -212,12 +533,7 @@ private fun HomeScreen(state: AppState) {
             .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "O",
-                modifier = Modifier.background(Accent).width(40.dp).height(40.dp).wrapContentSize(Alignment.Center),
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-            )
+            BrandMark()
             Text("Outpace", modifier = Modifier.padding(start = 12.dp), fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
         }
 
@@ -270,25 +586,30 @@ private fun HomeScreen(state: AppState) {
                 }
                 Button(
                     onClick = {
-                        if (state.engineManager.isRunning()) {
+                        if (!localEngine) {
+                            state.destination = Destination.Settings
+                        } else if (state.engineManager.isRunning()) {
                             state.engineManager.stop()
                             state.engineStatus = EngineStatus.STOPPED
+                            state.runningSettings = null
                         } else if (state.engineManager.binary != null) {
                             state.engineStatus = if (state.engineManager.start(state.engineSettings)) EngineStatus.STARTING else EngineStatus.CRASHED
+                            state.runningSettings = state.engineSettings
+                            state.runningVersion = state.engineManager.selectedVersion
                         } else {
                             state.destination = Destination.Settings
                         }
                     },
-                    enabled = state.engineStatus != EngineStatus.STARTING,
+                    enabled = !localEngine || state.engineStatus != EngineStatus.STARTING,
                 ) {
                     Text(
-                        when (state.engineStatus) {
+                        if (!localEngine) "Remote settings" else when (state.engineStatus) {
                             EngineStatus.NOT_CONFIGURED -> "Configure"
                             EngineStatus.STOPPED -> "Start engine"
                             EngineStatus.CRASHED -> "Restart engine"
                             EngineStatus.RUNNING -> "Stop engine"
                             EngineStatus.STARTING -> "Starting"
-                        }
+                        },
                     )
                 }
             }
@@ -310,10 +631,7 @@ private fun HomeScreen(state: AppState) {
                 onClick = {
                     val id = extractContentId(pasteText)
                     if (id != null) {
-                        val url = EngineApi(state.engineUrl).liveUrl("ace", "cid:$id")
-                        val player = PlayerManager.installedPlayers().firstOrNull()
-                        if (player != null) PlayerManager.open(player, url)
-                        else state.engineError = "No VLC or mpv executable found"
+                        playStream(state, StreamInfo("ace", "cid:$id", null, 0, null))
                     } else {
                         state.engineError = "Enter a valid 40-character content id"
                     }
@@ -323,17 +641,41 @@ private fun HomeScreen(state: AppState) {
                 Text("Play")
             }
         }
+        state.engineError?.let { Text(it, color = Error, modifier = Modifier.padding(top = 8.dp)) }
 
         SectionTitle("NOW PLAYING")
         if (state.streams.isEmpty()) {
             EmptyCard("No active streams.")
         } else {
             state.streams.forEach { stream ->
-                StreamCard(stream) {
-                    val url = EngineApi(state.engineUrl).liveUrl(stream.network, stream.id)
-                    PlayerManager.installedPlayers().firstOrNull()?.let { PlayerManager.open(it, url) }
-                        ?: run { state.engineError = "No VLC or mpv executable found" }
-                }
+                StreamCard(stream) { playStream(state, stream) }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "RECENTLY PLAYED",
+                modifier = Modifier.weight(1f),
+                color = TextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (state.recentStreams.isNotEmpty()) {
+                androidx.compose.material.TextButton(onClick = {
+                    state.storage.clearRecentStreams()
+                    state.recentStreams = emptyList()
+                }) { Text("Clear") }
+            }
+        }
+        if (state.recentStreams.isEmpty()) {
+            EmptyCard("Recently played streams will appear here.")
+        } else {
+            state.recentStreams.forEach { recent ->
+                val recentStream = StreamInfo(recent.network, recent.id, recent.title, 0, null)
+                StreamCard(recentStream) { playStream(state, recentStream) }
             }
         }
     }
@@ -384,6 +726,7 @@ private fun SearchScreen(state: AppState) {
                     if (query.isEmpty()) return@Button
                     state.searchLoading = true
                     state.searchOff = false
+                    state.searchError = null
                     Thread {
                         try {
                             val items = EngineApi(state.engineUrl).search(query)
@@ -392,7 +735,7 @@ private fun SearchScreen(state: AppState) {
                             state.storage.addRecentQuery(query)
                             state.recentQueries = state.storage.recentQueries()
                         } catch (exception: Exception) {
-                            state.engineError = exception.message
+                            state.searchError = exception.message
                             state.searchItems = emptyList()
                         } finally {
                             state.searchLoading = false
@@ -408,6 +751,7 @@ private fun SearchScreen(state: AppState) {
         if (state.searchLoading) {
             CircularProgressIndicator(modifier = Modifier.padding(16.dp).height(32.dp).width(32.dp))
         }
+        state.searchError?.let { Text(it, color = Error, modifier = Modifier.padding(top = 8.dp)) }
         if (state.searchOff) {
             EmptyCard("Stream search is off on this engine.")
         }
@@ -437,9 +781,7 @@ private fun SearchScreen(state: AppState) {
                             }
                         }
                         Button(onClick = {
-                            val url = EngineApi(state.engineUrl).liveUrl("ace", "ih:${item.infohash}")
-                            PlayerManager.installedPlayers().firstOrNull()?.let { PlayerManager.open(it, url) }
-                                ?: run { state.engineError = "No VLC or mpv executable found" }
+                            playStream(state, StreamInfo("ace", "ih:${item.infohash}", item.name, 0, null))
                         }) { Text("Play") }
                     }
                 }
@@ -451,10 +793,35 @@ private fun SearchScreen(state: AppState) {
 @Composable
 private fun SettingsScreen(state: AppState) {
     val scroll = rememberScrollState()
+    var portInput by remember { mutableStateOf(state.engineSettings.port.toString()) }
+    var remoteName by remember { mutableStateOf("") }
+    var remoteUrl by remember { mutableStateOf("") }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
         PageTitle("Settings")
+        SectionTitle("APPEARANCE")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ThemePreference.entries.forEach { preference ->
+                Row(
+                    modifier = Modifier.clickable {
+                        state.themePreference = preference
+                        state.storage.setThemePreference(preference)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = state.themePreference == preference,
+                        onClick = {
+                            state.themePreference = preference
+                            state.storage.setThemePreference(preference)
+                        },
+                    )
+                    Text(preference.name.lowercase().replaceFirstChar(Char::uppercase))
+                }
+            }
+        }
+
         Text("Engine connection", color = TextMuted, modifier = Modifier.padding(bottom = 8.dp))
 
         Card(modifier = Modifier.fillMaxWidth(), backgroundColor = Surface, elevation = 0.dp) {
@@ -471,18 +838,9 @@ private fun SettingsScreen(state: AppState) {
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = {
-                        Thread {
-                            try {
-                                val version = EngineReleaseManager(state.storage).installLatest { message ->
-                                    state.releaseStatus = message
-                                }
-                                state.releaseStatus = "Installed $version"
-                            } catch (exception: Exception) {
-                                state.releaseStatus = "Install failed: ${exception.message}"
-                            }
-                        }.start()
-                    }) { Text("Install latest engine") }
+                    Button(onClick = { installLatest(state) }, enabled = !state.installBusy) {
+                        Text(if (state.installBusy) "Installing…" else "Install latest engine")
+                    }
                     Button(onClick = {
                         state.logLines = state.engineManager.logLines()
                         state.destination = Destination.Settings
@@ -509,6 +867,78 @@ private fun SettingsScreen(state: AppState) {
             label = { Text("HTTP API base URL") },
             singleLine = true,
         )
+        SectionTitle("REMOTE ENGINES")
+        Text("Save up to 16 remote Outpace Engine endpoints.", color = TextMuted, fontSize = 13.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = remoteName,
+                onValueChange = { remoteName = it },
+                modifier = Modifier.weight(0.7f),
+                label = { Text("Name") },
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = remoteUrl,
+                onValueChange = { remoteUrl = it },
+                modifier = Modifier.weight(1.3f),
+                label = { Text("http(s)://host:port") },
+                singleLine = true,
+            )
+            Button(
+                enabled = state.remoteEngines.size < 16 && remoteName.isNotBlank(),
+                onClick = {
+                    try {
+                        val uri = URI(remoteUrl.trim().trimEnd('/'))
+                        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank())
+                        require(uri.userInfo == null && uri.query == null && uri.fragment == null)
+                        val endpoint = uri.toString().trimEnd('/')
+                        val updated = (state.remoteEngines.filterNot { it.url == endpoint } +
+                            RemoteEngine(remoteName.trim(), endpoint)).take(16)
+                        state.storage.saveRemoteEngines(updated)
+                        state.remoteEngines = updated
+                        state.engineUrl = endpoint
+                        state.storage.setEngineBaseUrl(endpoint)
+                        remoteName = ""
+                        remoteUrl = ""
+                    } catch (exception: Exception) {
+                        state.engineError = "Invalid remote engine URL: ${exception.message}"
+                    }
+                },
+                modifier = Modifier.height(56.dp),
+            ) { Text("Add") }
+        }
+        state.remoteEngines.forEach { remote ->
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    state.engineUrl = remote.url
+                    state.storage.setEngineBaseUrl(remote.url)
+                }.padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = state.engineUrl == remote.url, onClick = {
+                    state.engineUrl = remote.url
+                    state.storage.setEngineBaseUrl(remote.url)
+                })
+                Column(Modifier.weight(1f)) {
+                    Text(remote.name)
+                    Text(remote.url, color = TextMuted, fontSize = 12.sp)
+                }
+                androidx.compose.material.IconButton(onClick = {
+                    val updated = state.remoteEngines.filterNot { it.url == remote.url }
+                    state.storage.saveRemoteEngines(updated)
+                    state.remoteEngines = updated
+                    if (state.engineUrl == remote.url) {
+                        state.engineUrl = "http://127.0.0.1:${state.engineSettings.port}"
+                        state.storage.setEngineBaseUrl(state.engineUrl)
+                    }
+                }) {
+                    Icon(Icons.Default.Delete, "Remove remote engine", tint = Error)
+                }
+            }
+        }
 
         SectionTitle("LOCAL ENGINE")
         Text(
@@ -517,6 +947,123 @@ private fun SettingsScreen(state: AppState) {
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
         )
+        val selectedVersion = state.selectedEngineVersion
+        val restartRequired = state.engineManager.isRunning() &&
+            (state.runningSettings != state.engineSettings || state.runningVersion != selectedVersion)
+        if (restartRequired) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Restart the engine to apply the selected version or settings.",
+                    color = Warn,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    state.engineManager.stop()
+                    state.engineStatus =
+                        if (state.engineManager.start(state.engineSettings)) EngineStatus.STARTING
+                        else EngineStatus.CRASHED
+                    state.runningSettings = state.engineSettings
+                    state.runningVersion = state.engineManager.selectedVersion
+                }) { Text("Restart") }
+            }
+        }
+        OutlinedTextField(
+            value = portInput,
+            onValueChange = { input ->
+                portInput = input
+                input.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { port ->
+                    state.updateEngineSettings(state.engineSettings.copy(port = port))
+                    state.engineUrl = "http://127.0.0.1:$port"
+                    state.storage.setEngineBaseUrl(state.engineUrl)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            label = { Text("Local API port (1024-65535)") },
+            singleLine = true,
+        )
+        SettingSwitch("Allow LAN connections", state.engineSettings.lan) {
+            state.updateEngineSettings(state.engineSettings.copy(lan = it))
+        }
+        SettingSwitch("Enable seeding", state.engineSettings.seeding) {
+            state.updateEngineSettings(state.engineSettings.copy(seeding = it))
+        }
+        SettingSwitch("Enable inbound connections", state.engineSettings.inbound) {
+            state.updateEngineSettings(state.engineSettings.copy(inbound = it))
+        }
+        SettingSwitch("Enable automatic port mapping", state.engineSettings.portMapping) {
+            state.updateEngineSettings(state.engineSettings.copy(portMapping = it))
+        }
+        SettingSwitch("Enable Ace Stream compatibility", state.engineSettings.aceCompat) {
+            state.updateEngineSettings(state.engineSettings.copy(aceCompat = it))
+        }
+        SettingSwitch("Enable stream search", state.engineSettings.search) {
+            state.updateEngineSettings(state.engineSettings.copy(search = it))
+        }
+
+        SectionTitle("ENGINE VERSIONS")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material.TextButton(onClick = { loadVersions(state) }) { Text("Check releases") }
+            androidx.compose.material.TextButton(
+                onClick = { state.versionsLoaded = false; loadVersions(state) },
+            ) { Text("Refresh") }
+        }
+        if (state.engineManager.installedVersions.isEmpty()) {
+            EmptyCard("No engine versions installed.")
+        } else {
+            state.engineManager.installedVersions.forEach { version ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { state.selectEngineVersion(version) }
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = selectedVersion == version,
+                        onClick = { state.selectEngineVersion(version) },
+                    )
+                    Text(version, modifier = Modifier.weight(1f))
+                    if (state.runningVersion == version) Text("Running", color = Ok)
+                }
+            }
+        }
+        state.availableVersions.take(10).forEach { release ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Outpace Engine ${release.version}")
+                    if (release.version in state.engineManager.installedVersions) {
+                        Text("Installed", color = TextMuted, fontSize = 12.sp)
+                    }
+                }
+                if (release.version !in state.engineManager.installedVersions) {
+                    androidx.compose.material.TextButton(
+                        enabled = !state.installBusy,
+                        onClick = {
+                            if (!state.installBusy) {
+                                state.installBusy = true
+                                Thread {
+                                    try {
+                                        val installed = EngineReleaseManager(state.storage).installVersion(release.version) {
+                                            state.releaseStatus = it
+                                        }
+                                        state.selectEngineVersion(installed)
+                                        state.releaseStatus = "Installed $installed"
+                                    } catch (exception: Exception) {
+                                        state.releaseStatus = "Install failed: ${exception.message}"
+                                    } finally {
+                                        state.installBusy = false
+                                    }
+                                }.start()
+                            }
+                        },
+                    ) { Text("Install") }
+                }
+            }
+        }
 
         SectionTitle("LOGS")
         Card(modifier = Modifier.fillMaxWidth(), backgroundColor = Surface, elevation = 0.dp) {
@@ -537,9 +1084,41 @@ private fun SettingsScreen(state: AppState) {
             Text("No VLC or mpv executable detected.", color = TextMuted)
         } else {
             players.forEach { player ->
-                Text("${player.name}: ${player.command}", modifier = Modifier.padding(vertical = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        state.preferredPlayer = player.command
+                        state.storage.setPreferredPlayer(player.command)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = state.preferredPlayer == player.command ||
+                            (state.preferredPlayer.isBlank() && players.firstOrNull() == player),
+                        onClick = {
+                            state.preferredPlayer = player.command
+                            state.storage.setPreferredPlayer(player.command)
+                        },
+                    )
+                    Text("${player.name}: ${player.command}")
+                }
             }
         }
+
+        SectionTitle("STARTUP")
+        if (state.startupManager.isSupported()) {
+            SettingSwitch("Launch Outpace when I sign in", state.launchAtStartup) { enabled ->
+                try {
+                    state.startupManager.setEnabled(enabled)
+                    state.launchAtStartup = enabled
+                    state.startupError = null
+                } catch (exception: Exception) {
+                    state.startupError = exception.message ?: "Could not update startup settings."
+                }
+            }
+        } else {
+            Text("Available when running an installed desktop build.", color = TextMuted, fontSize = 13.sp)
+        }
+        state.startupError?.let { Text(it, color = Error, modifier = Modifier.padding(top = 4.dp)) }
 
         SectionTitle("DLNA CAST")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,10 +1177,24 @@ private fun SettingsScreen(state: AppState) {
         SectionTitle("ABOUT")
         Text("Outpace Desktop $appVersion", fontWeight = FontWeight.Medium)
         Text(
-            "Android app and Engine: outpace-stream",
+            "Source repositories and licenses",
             color = TextMuted,
             modifier = Modifier.padding(top = 4.dp),
         )
+        androidx.compose.material.TextButton(onClick = { state.showLicenses = true }) {
+            Text("View licenses and references")
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

@@ -8,21 +8,31 @@ class EngineManager(private val storage: AppStorage) {
     private var process: Process? = null
 
     val enginesDir: Path = storage.root.resolve("engines")
-    val binary: Path?
+    val installedVersions: List<String>
         get() {
-            if (!Files.exists(enginesDir)) return null
-            val candidates = mutableListOf<Path>()
-            Files.list(enginesDir).use { versions ->
-                versions.filter { Files.isDirectory(it) }.forEach { version ->
-                    for (name in listOf("outpace", "outpace.exe")) {
-                        val candidate = version.resolve(name)
-                        if (Files.isRegularFile(candidate)) candidates.add(candidate)
+            if (!Files.exists(enginesDir)) return emptyList()
+            return Files.list(enginesDir).use { versions ->
+                versions
+                    .filter { Files.isDirectory(it) && !it.fileName.toString().startsWith(".") }
+                    .filter { version ->
+                        Files.isRegularFile(version.resolve("outpace")) ||
+                            Files.isRegularFile(version.resolve("outpace.exe"))
                     }
-                }
+                    .map { it.fileName.toString() }
+                    .toList()
+                    .sortedWith { left, right -> compareVersions(right, left) }
             }
-            return candidates.sortedWith(
-                compareByDescending<Path> { it.parent.fileName.toString() }
-            ).firstOrNull()
+        }
+
+    val selectedVersion: String?
+        get() = storage.selectedEngineVersion()?.takeIf(installedVersions::contains)
+            ?: installedVersions.firstOrNull()
+
+    val binary: Path?
+        get() = selectedVersion?.let { version ->
+            listOf("outpace", "outpace.exe")
+                .map(enginesDir.resolve(version)::resolve)
+                .firstOrNull(Files::isRegularFile)
         }
 
     init {
@@ -37,7 +47,7 @@ class EngineManager(private val storage: AppStorage) {
         Files.createDirectories(dataDir)
         Files.createDirectories(cacheDir)
         val environment = linkedMapOf(
-            "OUTPACE_BIND" to "127.0.0.1:${settings.port}",
+            "OUTPACE_BIND" to "${if (settings.lan) "0.0.0.0" else "127.0.0.1"}:${settings.port}",
             "OUTPACE_DATA_DIR" to dataDir.toString(),
             "OUTPACE_CACHE_DIR" to cacheDir.toString(),
             "OUTPACE_ENABLE_SEEDING" to settings.seeding.toString(),
@@ -57,15 +67,24 @@ class EngineManager(private val storage: AppStorage) {
 
     fun stop() {
         process?.let { current ->
-            if (current.isAlive) current.destroy()
+            if (current.isAlive) {
+                current.destroy()
+                runCatching { current.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) }
+            }
             if (current.isAlive) {
                 current.toHandle().destroyForcibly()
+                runCatching { current.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }
             }
         }
         process = null
     }
 
     fun isRunning(): Boolean = process?.isAlive == true
+
+    fun selectVersion(version: String) {
+        require(version in installedVersions) { "Engine version $version is not installed" }
+        storage.selectEngineVersion(version)
+    }
 
     fun logLines(limit: Int = 200): List<String> =
         storage.root.resolve("engine.log").let { log ->
@@ -75,10 +94,33 @@ class EngineManager(private val storage: AppStorage) {
 }
 
 data class EngineSettings(
+    val lan: Boolean = false,
     val port: Int = 6878,
     val seeding: Boolean = true,
     val inbound: Boolean = true,
     val portMapping: Boolean = false,
     val aceCompat: Boolean = true,
     val search: Boolean = false,
-)
+) {
+    companion object {
+        const val DEFAULT_PORT = 6878
+    }
+}
+
+private fun compareVersions(left: String, right: String): Int {
+    fun parts(version: String) = version.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    val a = parts(left)
+    val b = parts(right)
+    for (index in 0 until maxOf(a.size, b.size)) {
+        val comparison = a.getOrElse(index) { 0 }.compareTo(b.getOrElse(index) { 0 })
+        if (comparison != 0) return comparison
+    }
+    val aPre = left.substringAfter('-', "")
+    val bPre = right.substringAfter('-', "")
+    return when {
+        aPre.isEmpty() && bPre.isEmpty() -> 0
+        aPre.isEmpty() -> 1
+        bPre.isEmpty() -> -1
+        else -> aPre.compareTo(bPre)
+    }
+}

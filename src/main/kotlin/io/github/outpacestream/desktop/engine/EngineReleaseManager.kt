@@ -2,6 +2,7 @@ package io.github.outpacestream.desktop.engine
 
 import io.github.outpacestream.desktop.storage.AppStorage
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -26,7 +27,29 @@ class EngineReleaseManager(private val storage: AppStorage) {
     }
 
     fun installLatest(progress: (String) -> Unit = {}): String {
-        val release = latest()
+        return installVersion(latest().version, progress)
+    }
+
+    fun releases(): List<Release> {
+        val root = JSONArray(httpGet("https://api.github.com/repos/outpace-stream/outpace-engine/releases?per_page=30"))
+        return (0 until root.length()).mapNotNull { index ->
+            val release = root.optJSONObject(index) ?: return@mapNotNull null
+            if (release.optBoolean("draft") || release.optBoolean("prerelease")) return@mapNotNull null
+            val tag = release.optString("tag_name")
+            if (!tag.startsWith("v")) return@mapNotNull null
+            Release(tag.removePrefix("v"), release.optString("body"))
+        }
+    }
+
+    fun installVersion(version: String, progress: (String) -> Unit = {}): String {
+        require(version.matches(Regex("""\d+\.\d+\.\d+([-.][A-Za-z0-9.-]+)?"""))) {
+            "Invalid engine version"
+        }
+        return install(version, progress)
+    }
+
+    private fun install(version: String, progress: (String) -> Unit): String {
+        val release = Release(version, "")
         progress("Preparing Outpace Engine ${release.version}")
         val target = desktopTarget()
         val archiveName = "outpace-${release.version}-${target}.${if (target.contains("windows")) "zip" else "tar.gz"}"

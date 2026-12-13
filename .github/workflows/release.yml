@@ -149,12 +149,13 @@ jobs:
           mkdir -p dist
           for extension in $EXTENSIONS; do
             extension="${extension#*.}"
-            mapfile -t distributions < <(find build/compose -type f -name "*.$extension" -print)
-            if [ "${#distributions[@]}" -ne 1 ]; then
-              echo "Expected one .$extension distribution, found ${#distributions[@]}" >&2
+            distributions="$(find build/compose -type f -name "*.$extension" -print)"
+            distribution_count="$(printf '%s\n' "$distributions" | awk 'NF { count++ } END { print count+0 }')"
+            if [ "$distribution_count" -ne 1 ]; then
+              echo "Expected one .$extension distribution, found $distribution_count" >&2
               exit 1
             fi
-            cp "${distributions[0]}" "dist/Outpace-${PLATFORM_NAME}-v${RELEASE_VERSION}.${extension}"
+            cp "$distributions" "dist/Outpace-${PLATFORM_NAME}-v${RELEASE_VERSION}.${extension}"
           done
           find build/compose/jars -maxdepth 1 -type f -name "Outpace-*-${RELEASE_VERSION}.jar" -exec cp {} dist/ \;
           app_image="build/compose/binaries/main/app/Outpace"

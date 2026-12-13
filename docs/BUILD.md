@@ -35,6 +35,8 @@ resolves `TARGETDIR`. Windows matches image names case-insensitively, so this te
 desktop app and the `outpace.exe` engine when an update starts. The engine lives in the user's
 application data directory, so it is not part of the MSI itself. The WiX Util extension's
 `CloseApplication` action cannot be used here because WiX 3 does not provide it for x64 packages.
+The installer also prompts for shortcut creation and shows the normal completion dialog when
+installation succeeds.
 
 The task requires WiX 3. The Compose Gradle plugin downloads it automatically as `unzipWix`; if
 WiX is already installed set `WIX_PATH` to its directory. Keep `windowsUpgradeUuid` in

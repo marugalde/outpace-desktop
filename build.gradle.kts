@@ -131,6 +131,7 @@ if (isWindows) {
                 "--win-shortcut",
                 "--win-menu",
                 "--win-menu-group", "Outpace",
+                "--win-shortcut-prompt",
                 "--win-upgrade-uuid", windowsUpgradeUuid,
                 "--verbose",
             )

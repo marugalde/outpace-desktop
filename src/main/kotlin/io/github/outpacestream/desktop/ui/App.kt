@@ -2,8 +2,8 @@ package io.github.outpacestream.desktop.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,12 +13,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.NavigationRail
@@ -27,6 +32,7 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.RadioButton
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.material.icons.Icons
@@ -44,20 +50,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.application
 import io.github.outpacestream.desktop.api.EngineApi
 import io.github.outpacestream.desktop.api.CastApi
 import io.github.outpacestream.desktop.api.CastTarget
+import io.github.outpacestream.desktop.api.EngineApi.ApiException
 import io.github.outpacestream.desktop.core.EngineStatus
 import io.github.outpacestream.desktop.core.SearchItem
 import io.github.outpacestream.desktop.core.StreamInfo
@@ -71,9 +85,10 @@ import io.github.outpacestream.desktop.playback.PlayerManager
 import io.github.outpacestream.desktop.startup.StartupManager
 import io.github.outpacestream.desktop.storage.AppStorage
 import kotlinx.coroutines.delay
-import java.util.Properties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
-import androidx.compose.foundation.isSystemInDarkTheme
+import java.util.Properties
 
 private val Accent = Color(0xFF1F6FEB)
 private val Ok = Color(0xFF1A7F37)
@@ -91,6 +106,12 @@ private val appVersion = runCatching {
 }.getOrDefault("1.0.0")
 
 private object AppVersionMarker
+
+private val BrandPainter: Painter by lazy {
+    val input = AppVersionMarker::class.java.getResourceAsStream("/icons/outpace.png")
+        ?: error("Missing application brand icon resource.")
+    input.use { BitmapPainter(loadImageBitmap(it)) }
+}
 
 private val LightColors = lightColors(
     primary = Accent,
@@ -148,10 +169,12 @@ private class AppState(
     var releaseStatus by mutableStateOf("")
     val castTargets = mutableStateListOf<CastTarget>()
     var castStatus by mutableStateOf("")
+    var castBusy by mutableStateOf(false)
     var engineSettings by mutableStateOf(storage.engineSettings())
     var runningSettings by mutableStateOf<EngineSettings?>(null)
     var runningVersion by mutableStateOf<String?>(null)
     var themePreference by mutableStateOf(storage.themePreference())
+    var systemDark by mutableStateOf(false)
     var recentStreams by mutableStateOf(storage.recentStreams())
     var preferredPlayer by mutableStateOf(storage.preferredPlayer())
     var showLicenses by mutableStateOf(false)
@@ -260,15 +283,11 @@ private fun openExternalUrl(state: AppState, url: String) {
 
 @Composable
 private fun BrandMark(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .background(Accent, androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
-            .width(38.dp)
-            .height(38.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("O", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 23.sp)
-    }
+    Image(
+        painter = BrandPainter,
+        contentDescription = "Outpace",
+        modifier = modifier.size(38.dp).clip(RoundedCornerShape(11.dp)),
+    )
 }
 
 @Composable
@@ -309,6 +328,173 @@ private fun NavigationAction(label: String, icon: androidx.compose.ui.graphics.v
     }
 }
 
+private fun toggleEngine(state: AppState) {
+    if (!isLocalEngine(state.engineUrl, state.engineSettings.port)) {
+        state.destination = Destination.Settings
+    } else if (state.engineManager.isRunning()) {
+        state.engineManager.stop()
+        state.engineStatus = EngineStatus.STOPPED
+        state.runningSettings = null
+        state.runningVersion = null
+    } else if (state.engineManager.start(state.engineSettings)) {
+        state.engineStatus = EngineStatus.STARTING
+        state.runningSettings = state.engineSettings
+        state.runningVersion = state.engineManager.selectedVersion
+    } else {
+        state.destination = Destination.Settings
+    }
+}
+
+private fun setTheme(state: AppState, preference: ThemePreference) {
+    state.themePreference = preference
+    state.storage.setThemePreference(preference)
+}
+
+private fun castError(state: AppState, exception: Exception): String {
+    val apiException = exception as? ApiException
+    val details = exception.message.orEmpty()
+    return when {
+        apiException?.statusCode == 404 && isLocalEngine(state.engineUrl, state.engineSettings.port) ->
+            "Enable DLNA casting in Local engine settings, then restart the engine."
+        apiException?.statusCode == 404 ->
+            "Enable OUTPACE_ENABLE_CAST=1 on the remote engine and restart it."
+        details.contains("loopback_bind", ignoreCase = true) ->
+            "Enable LAN connections and restart the engine so the TV can reach the stream."
+        else -> "DLNA request failed: $details"
+    }
+}
+
+private fun engineReadyForCast(state: AppState): String? {
+    if (isLocalEngine(state.engineUrl, state.engineSettings.port) && !state.engineManager.isRunning()) {
+        if (!state.engineManager.start(state.engineSettings)) {
+            return "Install the local engine first."
+        }
+        state.runningSettings = state.engineSettings
+        state.runningVersion = state.engineManager.selectedVersion
+        state.engineStatus = EngineStatus.STARTING
+    }
+    val api = EngineApi(state.engineUrl)
+    val deadline = System.currentTimeMillis() + 15_000
+    while (System.currentTimeMillis() < deadline) {
+        val ready = try {
+            api.health()
+        } catch (_: Exception) {
+            false
+        }
+        if (ready) return null
+        Thread.sleep(500)
+    }
+    return "Engine is unavailable. Start it and try again."
+}
+
+@Composable
+private fun AppMenuOption(label: String, onClick: () -> Unit) {
+    DropdownMenuItem(onClick = onClick) {
+        Text(label, color = MaterialTheme.colors.onSurface)
+    }
+}
+
+@Composable
+private fun AppMenuBar(state: AppState, onQuit: () -> Unit) {
+    var expandedMenu by remember { mutableStateOf<String?>(null) }
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Surface),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf("File", "Engine", "View", "Help").forEach { label ->
+            Box {
+                TextButton(onClick = {
+                    expandedMenu = if (expandedMenu == label) null else label
+                }) {
+                    Text(label, color = Text)
+                }
+                DropdownMenu(
+                    expanded = expandedMenu == label,
+                    onDismissRequest = { expandedMenu = null },
+                    modifier = Modifier.background(Surface),
+                ) {
+                    when (label) {
+                        "File" -> {
+                            AppMenuOption("Settings") {
+                                expandedMenu = null
+                                state.destination = Destination.Settings
+                            }
+                            AppMenuOption("Quit") {
+                                expandedMenu = null
+                                onQuit()
+                            }
+                        }
+                        "Engine" -> {
+                            AppMenuOption(
+                                when {
+                                    !isLocalEngine(state.engineUrl, state.engineSettings.port) -> "Remote engine settings"
+                                    state.engineManager.isRunning() -> "Stop engine"
+                                    else -> "Start engine"
+                                },
+                            ) {
+                                expandedMenu = null
+                                toggleEngine(state)
+                            }
+                            AppMenuOption("Install latest engine") {
+                                expandedMenu = null
+                                installLatest(state)
+                            }
+                            AppMenuOption("Manage engine versions") {
+                                expandedMenu = null
+                                state.destination = Destination.Settings
+                                loadVersions(state)
+                            }
+                            AppMenuOption("View engine logs") {
+                                expandedMenu = null
+                                state.destination = Destination.Settings
+                            }
+                        }
+                        "View" -> {
+                            Destination.entries.forEach { destination ->
+                                AppMenuOption(destination.label) {
+                                    expandedMenu = null
+                                    state.destination = destination
+                                }
+                            }
+                            AppMenuOption("System theme") {
+                                expandedMenu = null
+                                setTheme(state, ThemePreference.SYSTEM)
+                            }
+                            AppMenuOption("Light theme") {
+                                expandedMenu = null
+                                setTheme(state, ThemePreference.LIGHT)
+                            }
+                            AppMenuOption("Dark theme") {
+                                expandedMenu = null
+                                setTheme(state, ThemePreference.DARK)
+                            }
+                        }
+                        "Help" -> {
+                            AppMenuOption("About Outpace") {
+                                expandedMenu = null
+                                state.destination = Destination.Settings
+                            }
+                            AppMenuOption("Open-source licenses") {
+                                expandedMenu = null
+                                state.showLicenses = true
+                            }
+                            AppMenuOption("Download latest release") {
+                                expandedMenu = null
+                                openExternalUrl(state, "https://github.com/marugalde/outpace-desktop/releases/latest")
+                            }
+                            AppMenuOption("Project on GitHub") {
+                                expandedMenu = null
+                                openExternalUrl(state, "https://github.com/marugalde/outpace-desktop")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Divider(modifier = Modifier.fillMaxWidth().height(1.dp), color = Stroke)
+}
+
 fun main() = application {
     val storage = remember { AppStorage() }
     val engineManager = remember { EngineManager(storage) }
@@ -318,78 +504,37 @@ fun main() = application {
     Window(
         onCloseRequest = ::exitApplication,
         title = "Outpace",
-    ) {
-        MenuBar {
-            Menu("File", mnemonic = 'F') {
-                Item("Settings", onClick = { state.destination = Destination.Settings }, shortcut = KeyShortcut(Key.Comma, meta = true))
-                Separator()
-                Item("Quit", onClick = ::exitApplication, shortcut = KeyShortcut(Key.Q, meta = true))
-            }
-            Menu("Engine", mnemonic = 'E') {
-                Item(
-                    if (!isLocalEngine(state.engineUrl, state.engineSettings.port)) {
-                        "Remote engine settings"
-                    } else if (state.engineManager.isRunning()) "Stop engine" else "Start engine",
-                    onClick = {
-                        if (!isLocalEngine(state.engineUrl, state.engineSettings.port)) {
-                            state.destination = Destination.Settings
-                        } else if (state.engineManager.isRunning()) {
-                            state.engineManager.stop()
-                            state.engineStatus = EngineStatus.STOPPED
-                            state.runningSettings = null
-                            state.runningVersion = null
-                        } else if (state.engineManager.start(state.engineSettings)) {
-                            state.engineStatus = EngineStatus.STARTING
-                            state.runningSettings = state.engineSettings
-                            state.runningVersion = state.engineManager.selectedVersion
-                        } else {
-                            state.destination = Destination.Settings
-                        }
-                    },
-                )
-                Item("Install latest engine", onClick = { installLatest(state) })
-                Item("Manage engine versions", onClick = {
-                    state.destination = Destination.Settings
-                    loadVersions(state)
-                })
-                Item("View engine logs", onClick = { state.destination = Destination.Settings })
-            }
-            Menu("View", mnemonic = 'V') {
-                Destination.entries.forEach { destination ->
-                    Item(destination.label, onClick = { state.destination = destination })
+        icon = BrandPainter,
+        onPreviewKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown || !(event.isCtrlPressed || event.isMetaPressed)) {
+                false
+            } else {
+                when (event.key) {
+                    Key.Comma -> {
+                        state.destination = Destination.Settings
+                        true
+                    }
+                    Key.Q -> {
+                        exitApplication()
+                        true
+                    }
+                    else -> false
                 }
-                Separator()
-                Item("System theme", onClick = {
-                    state.themePreference = ThemePreference.SYSTEM
-                    state.storage.setThemePreference(ThemePreference.SYSTEM)
-                })
-                Item("Light theme", onClick = {
-                    state.themePreference = ThemePreference.LIGHT
-                    state.storage.setThemePreference(ThemePreference.LIGHT)
-                })
-                Item("Dark theme", onClick = {
-                    state.themePreference = ThemePreference.DARK
-                    state.storage.setThemePreference(ThemePreference.DARK)
-                })
             }
-            Menu("Help", mnemonic = 'H') {
-                Item("About Outpace", onClick = { state.destination = Destination.Settings })
-                Item("Open-source licenses", onClick = { state.showLicenses = true })
-                Item("Download latest release", onClick = {
-                    openExternalUrl(state, "https://github.com/marugalde/outpace-desktop/releases/latest")
-                })
-                Item("Project on GitHub", onClick = {
-                    openExternalUrl(state, "https://github.com/marugalde/outpace-desktop")
-                })
-            }
-        }
-        val systemDark = isSystemInDarkTheme()
+        },
+    ) {
         val darkTheme = when (state.themePreference) {
-            ThemePreference.SYSTEM -> systemDark
+            ThemePreference.SYSTEM -> state.systemDark
             ThemePreference.LIGHT -> false
             ThemePreference.DARK -> true
         }
         MaterialTheme(colors = if (darkTheme) DarkColors else LightColors) {
+            LaunchedEffect(state.themePreference) {
+                while (state.themePreference == ThemePreference.SYSTEM) {
+                    state.systemDark = withContext(Dispatchers.IO) { SystemThemeDetector.isDark() }
+                    delay(2_000)
+                }
+            }
             LaunchedEffect(state.engineManager) {
                 while (true) {
                     state.logLines = state.engineManager.logLines()
@@ -422,9 +567,11 @@ fun main() = application {
                 }
             }
 
-            BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
-                val expanded = maxWidth >= 1000.dp
-                Row(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().background(Bg)) {
+                AppMenuBar(state, ::exitApplication)
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    val expanded = maxWidth >= 1000.dp
+                    Row(Modifier.fillMaxSize()) {
                     if (expanded) {
                         Column(
                             modifier = Modifier.fillMaxHeight().width(220.dp).background(Surface).padding(14.dp),
@@ -475,7 +622,8 @@ fun main() = application {
                         }
                     }
                 }
-                if (state.showLicenses) {
+                    }
+                    if (state.showLicenses) {
                     androidx.compose.material.AlertDialog(
                         onDismissRequest = { state.showLicenses = false },
                         title = { Text("Open-source licenses") },
@@ -505,11 +653,11 @@ fun main() = application {
                             }
                         },
                     )
+                    }
                 }
             }
         }
     }
-}
 
 @Composable
 private fun PageTitle(title: String) {
@@ -987,6 +1135,13 @@ private fun SettingsScreen(state: AppState) {
         SettingSwitch("Allow LAN connections", state.engineSettings.lan) {
             state.updateEngineSettings(state.engineSettings.copy(lan = it))
         }
+        if (state.engineSettings.lan) {
+            Text(
+                "The engine API has no authentication and will be reachable from devices on your local network.",
+                color = Warn,
+                fontSize = 13.sp,
+            )
+        }
         SettingSwitch("Enable seeding", state.engineSettings.seeding) {
             state.updateEngineSettings(state.engineSettings.copy(seeding = it))
         }
@@ -995,6 +1150,16 @@ private fun SettingsScreen(state: AppState) {
         }
         SettingSwitch("Enable automatic port mapping", state.engineSettings.portMapping) {
             state.updateEngineSettings(state.engineSettings.copy(portMapping = it))
+        }
+        SettingSwitch("Enable DLNA casting", state.engineSettings.cast) {
+            state.updateEngineSettings(state.engineSettings.copy(cast = it))
+        }
+        if (state.engineSettings.cast && !state.engineSettings.lan) {
+            Text(
+                "Casting needs LAN access so the TV can reach this engine.",
+                color = Warn,
+                fontSize = 13.sp,
+            )
         }
         SettingSwitch("Enable Ace Stream compatibility", state.engineSettings.aceCompat) {
             state.updateEngineSettings(state.engineSettings.copy(aceCompat = it))
@@ -1121,19 +1286,39 @@ private fun SettingsScreen(state: AppState) {
         state.startupError?.let { Text(it, color = Error, modifier = Modifier.padding(top = 4.dp)) }
 
         SectionTitle("DLNA CAST")
+        Text(
+            "Discover a compatible TV, then cast one of this engine's active streams.",
+            color = TextMuted,
+            fontSize = 13.sp,
+        )
+        if (state.streams.isEmpty()) {
+            Text("No active streams to cast. Start or join a stream first.", color = TextMuted, fontSize = 13.sp)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
+                if (state.castBusy) return@Button
+                state.castBusy = true
+                state.castStatus = "Searching for DLNA renderers…"
                 Thread {
                     try {
+                        val unavailable = engineReadyForCast(state)
+                        if (unavailable != null) {
+                            state.castStatus = unavailable
+                            return@Thread
+                        }
                         val targets = CastApi(state.engineUrl).targets(refresh = true)
                         state.castTargets.clear()
                         state.castTargets.addAll(targets)
                         state.castStatus = if (targets.isEmpty()) "No compatible renderers found." else "${targets.size} renderer(s) found."
                     } catch (exception: Exception) {
-                        state.castStatus = "DLNA unavailable: ${exception.message}"
+                        state.castStatus = castError(state, exception)
+                    } finally {
+                        state.castBusy = false
                     }
                 }.start()
-            }) { Text("Discover renderers") }
+            }, enabled = !state.castBusy) {
+                Text(if (state.castBusy) "Searching…" else "Discover renderers")
+            }
         }
         if (state.castStatus.isNotBlank()) {
             Text(state.castStatus, color = TextMuted, modifier = Modifier.padding(top = 8.dp))
@@ -1146,30 +1331,39 @@ private fun SettingsScreen(state: AppState) {
                         Text(target.id, color = TextMuted, fontSize = 12.sp)
                     }
                     Button(onClick = {
+                        if (state.castBusy) return@Button
                         val stream = state.streams.firstOrNull()
                         if (stream == null) {
                             state.castStatus = "Start or join a stream before casting."
                         } else {
+                            state.castBusy = true
+                            state.castStatus = "Connecting to ${target.name}…"
                             Thread {
                                 try {
                                     CastApi(state.engineUrl).play(target.id, stream.network, stream.id)
                                     state.castStatus = "Casting ${stream.title ?: stream.id} to ${target.name}"
                                 } catch (exception: Exception) {
-                                    state.castStatus = "Cast failed: ${exception.message}"
+                                    state.castStatus = castError(state, exception)
+                                } finally {
+                                    state.castBusy = false
                                 }
                             }.start()
                         }
-                    }) { Text("Cast") }
+                    }, enabled = !state.castBusy && state.streams.isNotEmpty()) { Text("Cast") }
                     Button(onClick = {
+                        if (state.castBusy) return@Button
+                        state.castBusy = true
                         Thread {
                             try {
                                 CastApi(state.engineUrl).stop(target.id)
                                 state.castStatus = "Stopped cast to ${target.name}"
                             } catch (exception: Exception) {
-                                state.castStatus = "Stop failed: ${exception.message}"
+                                state.castStatus = castError(state, exception)
+                            } finally {
+                                state.castBusy = false
                             }
                         }.start()
-                    }) { Text("Stop") }
+                    }, enabled = !state.castBusy) { Text("Stop") }
                 }
             }
         }

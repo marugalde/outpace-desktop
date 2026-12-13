@@ -18,6 +18,7 @@ class AppStorageTest {
             seeding = false,
             inbound = true,
             portMapping = true,
+            cast = true,
             aceCompat = false,
             search = true,
         )

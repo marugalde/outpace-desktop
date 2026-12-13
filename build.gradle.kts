@@ -56,6 +56,18 @@ compose.desktop {
             packageVersion = nativePackageVersion
             description = "Outpace Desktop"
             vendor = "Outpace Stream"
+            linux {
+                iconFile.set(project.file("src/main/resources/icons/outpace.png"))
+            }
+            macOS {
+                iconFile.set(project.file("src/main/resources/icons/outpace.icns"))
+            }
+            windows {
+                iconFile.set(project.file("src/main/resources/icons/outpace.ico"))
+                menu = true
+                shortcut = true
+                menuGroup = "Outpace"
+            }
         }
     }
 }

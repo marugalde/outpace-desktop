@@ -102,6 +102,7 @@ class AppStorage(rootOverride: Path? = null) {
             seeding = prefs.optBoolean("engineSeeding", true),
             inbound = prefs.optBoolean("engineInbound", true),
             portMapping = prefs.optBoolean("enginePortMapping", false),
+            cast = prefs.optBoolean("engineCast", false),
             aceCompat = prefs.optBoolean("engineAceCompat", true),
             search = prefs.optBoolean("engineSearch", false),
         )
@@ -114,6 +115,7 @@ class AppStorage(rootOverride: Path? = null) {
             .put("engineSeeding", settings.seeding)
             .put("engineInbound", settings.inbound)
             .put("enginePortMapping", settings.portMapping)
+            .put("engineCast", settings.cast)
             .put("engineAceCompat", settings.aceCompat)
             .put("engineSearch", settings.search)
         save(prefs)

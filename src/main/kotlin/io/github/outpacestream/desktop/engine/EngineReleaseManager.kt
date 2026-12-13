@@ -166,11 +166,11 @@ class EngineReleaseManager(private val storage: AppStorage) {
         return staging.resolve(binaryName)
     }
 
-    private fun extractZip(archive: Path, binaryName: String, staging: Path): Path {
+    internal fun extractZip(archive: Path, binaryName: String, staging: Path): Path {
         ZipInputStream(BufferedInputStream(Files.newInputStream(archive))).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (!entry.isDirectory && entry.name.substringAfterLast('/').equals(binaryName, ignoreCase = true)) {
+                if (!entry.isDirectory && zipEntryMatchesBinary(entry.name, binaryName)) {
                     val out = staging.resolve(binaryName)
                     Files.copy(zip, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     return out
@@ -179,6 +179,9 @@ class EngineReleaseManager(private val storage: AppStorage) {
         }
         return staging.resolve(binaryName)
     }
+
+    internal fun zipEntryMatchesBinary(entryName: String, binaryName: String): Boolean =
+        entryName.substringAfterLast('/').substringAfterLast('\\').equals(binaryName, ignoreCase = true)
 
     private fun ByteArray.decodeName(): String =
         String(this, 0, 100, StandardCharsets.UTF_8).trim('\u0000').trim()

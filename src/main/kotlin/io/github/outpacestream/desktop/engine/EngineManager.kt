@@ -46,16 +46,7 @@ class EngineManager(private val storage: AppStorage) {
         val cacheDir = storage.root.resolve("cache")
         Files.createDirectories(dataDir)
         Files.createDirectories(cacheDir)
-        val environment = linkedMapOf(
-            "OUTPACE_BIND" to "${if (settings.lan) "0.0.0.0" else "127.0.0.1"}:${settings.port}",
-            "OUTPACE_DATA_DIR" to dataDir.toString(),
-            "OUTPACE_CACHE_DIR" to cacheDir.toString(),
-            "OUTPACE_ENABLE_SEEDING" to settings.seeding.toString(),
-            "OUTPACE_ENABLE_INBOUND" to settings.inbound.toString(),
-            "OUTPACE_ENABLE_PORT_MAPPING" to settings.portMapping.toString(),
-            "OUTPACE_ACE_COMPAT" to settings.aceCompat.toString(),
-            "OUTPACE_COMPAT_ACESTREAM_SERVICES" to settings.search.toString(),
-        )
+        val environment = engineEnvironment(settings)
         val builder = ProcessBuilder(executable.toString(), "serve")
             .directory(enginesDir.toFile())
             .redirectErrorStream(true)
@@ -63,6 +54,22 @@ class EngineManager(private val storage: AppStorage) {
         builder.environment().putAll(environment)
         process = builder.start()
         return true
+    }
+
+    internal fun engineEnvironment(settings: EngineSettings): Map<String, String> {
+        val dataDir = storage.root.resolve("data")
+        val cacheDir = storage.root.resolve("cache")
+        return linkedMapOf(
+            "OUTPACE_BIND" to "${if (settings.lan) "0.0.0.0" else "127.0.0.1"}:${settings.port}",
+            "OUTPACE_DATA_DIR" to dataDir.toString(),
+            "OUTPACE_CACHE_DIR" to cacheDir.toString(),
+            "OUTPACE_ENABLE_SEEDING" to settings.seeding.toString(),
+            "OUTPACE_ENABLE_INBOUND" to settings.inbound.toString(),
+            "OUTPACE_ENABLE_PORT_MAPPING" to settings.portMapping.toString(),
+            "OUTPACE_ENABLE_CAST" to settings.cast.toString(),
+            "OUTPACE_ACE_COMPAT" to settings.aceCompat.toString(),
+            "OUTPACE_COMPAT_ACESTREAM_SERVICES" to settings.search.toString(),
+        )
     }
 
     fun stop() {
@@ -99,6 +106,7 @@ data class EngineSettings(
     val seeding: Boolean = true,
     val inbound: Boolean = true,
     val portMapping: Boolean = false,
+    val cast: Boolean = false,
     val aceCompat: Boolean = true,
     val search: Boolean = false,
 ) {

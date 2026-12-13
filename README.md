@@ -14,6 +14,8 @@ This desktop project is an independent adaptation. It does not include or modify
 repository. Engine binaries are downloaded from the Engine project's official GitHub releases.
 The Engine remains a separate work and is subject to its own license and notices; see its
 [LICENSE](https://github.com/outpace-stream/outpace-engine/blob/main/LICENSE).
+The app icon and in-app brand mark use artwork from the Android project's
+[`logo.svg`](https://github.com/outpace-stream/outpace-android/blob/main/docs/assets/logo.svg).
 
 ## License
 
